@@ -1,0 +1,16 @@
+.git
+.gitignore
+.gitattributes
+.venv
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/*.pyd
+.pytest_cache
+.vscode
+.idea
+*.log
+nn.ipynb
+run_benchmark.ps1
+run_benchmark.sh
+docs/benchmark_results.json

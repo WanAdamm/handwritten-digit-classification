@@ -64,20 +64,28 @@ def get_mnist_datasets(data_dir: str | None = None) -> Tuple[MNISTDataset, MNIST
     Images are normalized using standard MNIST statistics:
         mean = 0.1307, std = 0.3081
     """
-    # 1. Resolve dataset directory
-    resolved_dir: str | Path | None = data_dir
+    # 1. Resolve dataset directory (CLI arg -> MNIST_DATA_DIR env -> kagglehub -> local cache)
+    resolved_dir: str | Path | None = data_dir or os.environ.get("MNIST_DATA_DIR")
+    if resolved_dir is not None and os.path.isdir(resolved_dir):
+        if not any((Path(resolved_dir) / name).is_file() for name in (
+            "train-images.idx3-ubyte",
+            "train-images-idx3-ubyte/train-images-idx3-ubyte",
+        )):
+            resolved_dir = None
+
     if resolved_dir is None or not os.path.isdir(resolved_dir):
         try:
             import kagglehub
             resolved_dir = kagglehub.dataset_download("hojjatk/mnist-dataset")
         except Exception:
             # Fallback to local default cache if kagglehub is unavailable
-            candidate = Path.home() / ".cache" / "kagglehub" / "datasets" / "hojjatk" / "mnist-dataset" / "versions" / "1"
+            cache_root = Path(os.environ.get("KAGGLEHUB_CACHE", Path.home() / ".cache" / "kagglehub"))
+            candidate = cache_root / "datasets" / "hojjatk" / "mnist-dataset" / "versions" / "1"
             if candidate.is_dir():
                 resolved_dir = candidate
             else:
                 raise RuntimeError(
-                    "MNIST dataset directory not found. Please provide data_dir or install kagglehub."
+                    "MNIST dataset directory not found. Please provide data_dir, set MNIST_DATA_DIR, or install kagglehub."
                 )
 
     resolved_path = Path(resolved_dir)

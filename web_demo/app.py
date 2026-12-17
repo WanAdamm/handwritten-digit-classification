@@ -1,5 +1,6 @@
 import json
 import math
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import torch
 ROOT = Path(__file__).resolve().parent
 MODEL_PATH = ROOT / "model_weights.pth"
 INDEX_PATH = ROOT / "index.html"
-ADDRESS = ("127.0.0.1", 8000)
+ADDRESS = (os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "8000")))
 MAX_BODY_SIZE = 16_384
 
 

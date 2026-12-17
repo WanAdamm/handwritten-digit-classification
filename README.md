@@ -1,6 +1,6 @@
 # MNIST Distributed Parallel Processing & Neural Network Lab
 
-This repository contains **Assignment 1 for CST435 Parallel Processing**, providing a complete multi-core CPU Data-Parallel benchmarking suite using **PyTorch `DistributedDataParallel` (DDP)** with the **`gloo` backend**, alongside an interactive digit drawing web laboratory.
+This repository contains **Assignment 1 for CST435 Parallel Processing**, providing a complete multi-core CPU Data-Parallel benchmarking suite using **MPI (`mpi4py` / OpenMPI)** and **PyTorch `DistributedDataParallel` (DDP)** with the **`gloo` backend**, packaged with **Docker** alongside an interactive digit drawing web laboratory.
 
 ---
 
@@ -22,7 +22,8 @@ mnist-parallel-processing/
 │   ├── model.py                    # 2-Layer CNN (default) and 3-Layer MLP architectures
 │   ├── train_sequential.py         # Thread-confined baseline (num_threads=1)
 │   ├── train_parallel.py           # Multi-process DDP (Gloo CPU) distributed training
-│   ├── benchmark.py                # Automated scalability suite across p in {1, 2, 4, 8}
+│   ├── train_mpi.py                # MPI (mpi4py / OpenMPI) data-parallel distributed training
+│   ├── benchmark.py                # Automated scalability suite across p in {1, 2, 4, 8} (--backend mpi|ddp)
 │   └── plot_scalability.py         # Matplotlib publication chart generator
 ├── web_demo/                       # Interactive digit drawing web application
 │   ├── __init__.py
@@ -31,6 +32,10 @@ mnist-parallel-processing/
 │   ├── test_app.py                 # Unit tests for inference handler
 │   ├── model_weights.pth           # Trained network parameters
 │   └── standard_model_weights.pth  # Baseline parameters
+├── Dockerfile                      # Python 3.12 + OpenMPI + mpi4py + CPU PyTorch container
+├── docker-compose.yml              # Services for MPI benchmark, MPI training, and web demo
+├── .dockerignore                   # Container build context exclusions
+├── requirements-docker.txt         # Container Python dependencies (incl. mpi4py)
 ├── run_benchmark.ps1               # One-command Windows benchmark runner
 ├── run_benchmark.sh                # One-command macOS benchmark runner
 ├── requirements-benchmark.txt      # Pinned benchmark dependencies
@@ -56,6 +61,44 @@ Or install the pinned benchmark dependencies:
 ```powershell
 python -m pip install -r requirements-benchmark.txt
 ```
+
+---
+
+## Docker & MPI Containerized Execution
+
+The container packages **Python 3.12**, **OpenMPI**, **`mpi4py`**, and **CPU-only PyTorch** so MPI data-parallel training and the web demo run identically on Windows, macOS (Intel & Apple Silicon), and Linux. See [`docs/DOCKER_MPI_GUIDE.md`](docs/DOCKER_MPI_GUIDE.md) for the complete cross-device guide.
+
+### Build the Image
+```powershell
+docker build -t mnist-mpi-parallel:latest .
+```
+
+### Run MPI Data-Parallel Training (`train_mpi.py`)
+```powershell
+# Run with 4 MPI ranks inside Docker
+docker run --rm --shm-size=1g -v mnist_data:/data mnist-mpi-parallel:latest `
+  mpirun --oversubscribe -np 4 python src/train_mpi.py --epochs 1 --batch-size 128
+```
+
+### Run Full MPI Scalability Benchmark & Regenerate Figures
+```powershell
+# Using Docker Compose
+docker compose run --rm benchmark
+
+# Or with plain docker run
+docker run --rm --shm-size=1g `
+  -v "${PWD}/docs:/app/docs" `
+  -v "${PWD}/figures:/app/figures" `
+  -v mnist_data:/data `
+  mnist-mpi-parallel:latest
+```
+
+### Run the Interactive Web Demo in Docker
+```powershell
+docker compose up web-demo
+# Or: docker run --rm -p 8000:8000 -e HOST=0.0.0.0 mnist-mpi-parallel:latest python web_demo/app.py
+```
+Open [http://localhost:8000](http://localhost:8000).
 
 ---
 

@@ -1,0 +1,5 @@
+# Container Python dependencies (CPU-only torch is installed separately in Dockerfile)
+numpy>=2.0.0
+matplotlib>=3.9.0
+kagglehub>=0.3.0
+mpi4py>=4.0.0

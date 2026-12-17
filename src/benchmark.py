@@ -8,7 +8,9 @@ and outputs formatted Markdown and ASCII tables.
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -70,16 +72,23 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=1, help="Number of epochs per benchmark run (default: 1)")
     parser.add_argument("--batch-size", type=int, default=128, help="Batch size (default: 128)")
     parser.add_argument("--model", type=str, default="cnn", choices=["cnn", "mlp"])
+    parser.add_argument("--backend", type=str, default="ddp", choices=["ddp", "mpi"], help="Parallel backend (default: ddp)")
     parser.add_argument("--process-list", type=int, nargs="+", default=[1, 2, 4, 8], help="Worker counts to benchmark")
+    parser.add_argument("--data-dir", type=str, default=None, help="Path to MNIST raw dataset directory (optional)")
     parser.add_argument("--output-file", type=str, default=str(default_output), help="Markdown results output file")
     args = parser.parse_args()
 
     python_exe = sys.executable
 
+    if args.backend == "mpi" and shutil.which("mpirun") is None:
+        print("Error: 'mpirun' not found in PATH. Install OpenMPI or run inside the Docker container.")
+        sys.exit(1)
+
     print("=" * 80)
     print(f" CST435 SCALABILITY BENCHMARK SUITE")
     print(f" Python:       {python_exe}")
     print(f" Source Dir:   {src_dir}")
+    print(f" Backend:      {args.backend.upper()}")
     print(f" Model:        {args.model.upper()}")
     print(f" Epochs:       {args.epochs}")
     print(f" Batch Size:   {args.batch_size}")
@@ -87,6 +96,7 @@ def main() -> None:
     print("=" * 80)
 
     results = []
+    data_dir_args = ["--data-dir", args.data_dir] if args.data_dir else []
 
     # 1. Run Sequential Baseline
     print("\n>>> Running Sequential Baseline (Single Thread, p=1)...")
@@ -96,6 +106,7 @@ def main() -> None:
         "--model", args.model,
         "--epochs", str(args.epochs),
         "--batch-size", str(args.batch_size),
+        *data_dir_args,
     ]
     ret, seq_out = run_command(seq_cmd)
     if ret != 0:
@@ -118,16 +129,33 @@ def main() -> None:
     })
 
     # 2. Run Parallel Benchmarks for each p
+    is_root = getattr(os, "geteuid", lambda: -1)() == 0
     for p in args.process_list:
-        print(f"\n>>> Running Parallel DDP (p = {p} Workers)...")
-        par_cmd = [
-            python_exe,
-            str(src_dir / "train_parallel.py"),
-            "-p", str(p),
-            "--model", args.model,
-            "--epochs", str(args.epochs),
-            "--batch-size", str(args.batch_size),
-        ]
+        print(f"\n>>> Running Parallel {args.backend.upper()} (p = {p} Workers)...")
+        if args.backend == "mpi":
+            par_cmd = ["mpirun"]
+            if is_root:
+                par_cmd.append("--allow-run-as-root")
+            par_cmd.extend([
+                "--oversubscribe",
+                "-np", str(p),
+                python_exe,
+                str(src_dir / "train_mpi.py"),
+                "--model", args.model,
+                "--epochs", str(args.epochs),
+                "--batch-size", str(args.batch_size),
+                *data_dir_args,
+            ])
+        else:
+            par_cmd = [
+                python_exe,
+                str(src_dir / "train_parallel.py"),
+                "-p", str(p),
+                "--model", args.model,
+                "--epochs", str(args.epochs),
+                "--batch-size", str(args.batch_size),
+                *data_dir_args,
+            ]
         ret, par_out = run_command(par_cmd)
         if ret != 0:
             print(f"Parallel run with p={p} failed:\n", par_out)
@@ -141,7 +169,7 @@ def main() -> None:
         print(f"--> Parallel (p={p}) Time (T_{p}): {t_p:.4f}s | Speedup: {speedup:.3f}x | Efficiency: {efficiency:.1f}%")
 
         results.append({
-            "mode": f"DDP Parallel (p={p})",
+            "mode": f"{args.backend.upper()} Parallel (p={p})",
             "p": p,
             "time": t_p,
             "epoch_time": par_metrics["epoch_time"],
@@ -154,7 +182,7 @@ def main() -> None:
     # 3. Print Markdown Table & Save to File
     lines = []
     lines.append("# CST435 Parallel Processing - Scalability Benchmark Results\n")
-    lines.append(f"**Model**: {args.model.upper()} | **Epochs**: {args.epochs} | **Batch Size**: {args.batch_size}  \n")
+    lines.append(f"**Backend**: {args.backend.upper()} | **Model**: {args.model.upper()} | **Epochs**: {args.epochs} | **Batch Size**: {args.batch_size}  \n")
     lines.append("| Process Count ($p$) | Execution Time $T_p$ (s) | Epoch Time (s) | Throughput (img/s) | Speedup $S_p$ | Efficiency $E_p$ (%) | Val Acc (%) |")
     lines.append("| :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
 

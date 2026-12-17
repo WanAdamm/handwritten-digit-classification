@@ -1,0 +1,46 @@
+services:
+  benchmark:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mnist-mpi-parallel:latest
+    shm_size: "1gb"
+    environment:
+      - MNIST_DATA_DIR=/data/mnist
+      - KAGGLEHUB_CACHE=/data/kagglehub
+    volumes:
+      - ./docs:/app/docs
+      - ./figures:/app/figures
+      - mnist_data:/data
+    command: >
+      sh -c "python src/benchmark.py --backend mpi --epochs 1 --batch-size 128 --process-list 1 2 4 8 && python src/plot_scalability.py"
+
+  mpi-train:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mnist-mpi-parallel:latest
+    profiles: ["train"]
+    shm_size: "1gb"
+    environment:
+      - MNIST_DATA_DIR=/data/mnist
+      - KAGGLEHUB_CACHE=/data/kagglehub
+    volumes:
+      - mnist_data:/data
+    command: >
+      mpirun --oversubscribe -np 4 python src/train_mpi.py --epochs 1 --batch-size 128
+
+  web-demo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mnist-mpi-parallel:latest
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+    ports:
+      - "8000:8000"
+    command: ["python", "web_demo/app.py"]
+
+volumes:
+  mnist_data:
