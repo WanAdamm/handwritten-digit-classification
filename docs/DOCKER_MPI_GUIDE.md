@@ -154,7 +154,7 @@ docker run --rm -p 8000:8000 -e HOST=0.0.0.0 mnist-mpi-parallel:latest python we
 
 ---
 
-## 7. Run Unit Tests Inside Docker
+## 8. Run Unit Tests Inside Docker
 
 ```bash
 docker run --rm mnist-mpi-parallel:latest python -m unittest discover -s web_demo -p "test_*.py"
@@ -162,7 +162,7 @@ docker run --rm mnist-mpi-parallel:latest python -m unittest discover -s web_dem
 
 ---
 
-## 8. Cross-Device Notes
+## 9. Cross-Device Notes
 
 - **Dataset Caching**: On first run, Rank 0 downloads MNIST into the named Docker volume `mnist_data` (`/data/kagglehub`). Subsequent runs reuse the cache offline with zero download race conditions.
 - **Pre-downloaded MNIST**: Mount a local IDX folder to `/data/mnist` (e.g., `-v /path/to/mnist:/data/mnist`). `src/dataset.py` checks `MNIST_DATA_DIR=/data/mnist` first.
@@ -172,7 +172,7 @@ docker run --rm mnist-mpi-parallel:latest python -m unittest discover -s web_dem
 
 ---
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 | Issue | Fix |
 | :--- | :--- |
