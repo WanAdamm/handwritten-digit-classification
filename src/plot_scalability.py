@@ -12,6 +12,7 @@ Reads the measured benchmark table from docs/benchmark_results.md and generates:
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import matplotlib
@@ -29,8 +30,12 @@ def load_benchmark_results(path: Path) -> dict:
     """Parse the measured benchmark table from docs/benchmark_results.md."""
     baseline = None
     rows = []
+    backend = "DDP"
 
     for line in path.read_text(encoding="utf-8").splitlines():
+        m_backend = re.search(r"\*\*Backend\*\*:\s*([A-Za-z0-9_-]+)", line)
+        if m_backend:
+            backend = m_backend.group(1).upper()
         if not line.strip().startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
@@ -64,7 +69,7 @@ def load_benchmark_results(path: Path) -> dict:
         raise ValueError(f"No sequential baseline and worker rows found in {path}")
 
     rows.sort(key=lambda row: row["p"])
-    return {"baseline": baseline, "rows": rows}
+    return {"baseline": baseline, "rows": rows, "backend": backend}
 
 
 def generate_plots(benchmark_file: Path | None = None) -> list[str]:
@@ -240,7 +245,10 @@ def generate_plots(benchmark_file: Path | None = None) -> list[str]:
     ax.set_ylim(tp_lo, tp_hi)
     ax.legend(frameon=True, facecolor="white", edgecolor="#cccccc", loc="upper right")
 
-    fig.suptitle("CST435 Parallel Processing: Scalability Analysis on MNIST (PyTorch DDP / Gloo CPU)", y=0.99)
+    backend_label = (
+        "MPI / mpi4py CPU" if data.get("backend") == "MPI" else "PyTorch DDP / Gloo CPU"
+    )
+    fig.suptitle(f"CST435 Parallel Processing: Scalability Analysis on MNIST ({backend_label})", y=0.99)
     fig.tight_layout()
 
     out_dash = str(figures_dir / "scalability_visualization.png")
