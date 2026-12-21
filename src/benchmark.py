@@ -35,6 +35,11 @@ def parse_output(output: str) -> dict:
     metrics = {
         "sync_time": None,
         "epoch_time": None,
+        "compute_time": None,
+        "comm_time": None,
+        "comm_overhead_pct": None,
+        "samples_per_rank": None,
+        "local_batch_size": None,
         "throughput": None,
         "val_acc": None,
         "val_loss": None,
@@ -47,6 +52,23 @@ def parse_output(output: str) -> dict:
     m_epoch = re.search(r"Average Epoch Time:\s+([\d\.]+)\s+seconds", output)
     if m_epoch:
         metrics["epoch_time"] = float(m_epoch.group(1))
+
+    m_comp = re.search(r"Avg Compute Time:\s+([\d\.]+)\s+seconds", output)
+    if m_comp:
+        metrics["compute_time"] = float(m_comp.group(1))
+
+    m_comm = re.search(r"Avg MPI Comm Time:\s+([\d\.]+)\s+seconds\s+\(([\d\.]+)%\s+overhead\)", output)
+    if m_comm:
+        metrics["comm_time"] = float(m_comm.group(1))
+        metrics["comm_overhead_pct"] = float(m_comm.group(2))
+
+    m_spr = re.search(r"Samples per Rank:\s+([\d,]+)", output)
+    if m_spr:
+        metrics["samples_per_rank"] = int(m_spr.group(1).replace(",", ""))
+
+    m_lbs = re.search(r"Local Batch Size:\s+(\d+)", output)
+    if m_lbs:
+        metrics["local_batch_size"] = int(m_lbs.group(1))
 
     m_tp = re.search(r"Training Throughput:\s+([\d\.]+)\s+samples/sec", output)
     if m_tp:
@@ -173,6 +195,11 @@ def main() -> None:
             "p": p,
             "time": t_p,
             "epoch_time": par_metrics["epoch_time"],
+            "compute_time": par_metrics["compute_time"],
+            "comm_time": par_metrics["comm_time"],
+            "comm_overhead_pct": par_metrics["comm_overhead_pct"],
+            "samples_per_rank": par_metrics["samples_per_rank"],
+            "local_batch_size": par_metrics["local_batch_size"],
             "throughput": par_metrics["throughput"],
             "val_acc": par_metrics["val_acc"],
             "speedup": speedup,
@@ -181,8 +208,8 @@ def main() -> None:
 
     # 3. Print Markdown Table & Save to File
     lines = []
-    lines.append("# CST435 Parallel Processing - Scalability Benchmark Results\n")
-    lines.append(f"**Backend**: {args.backend.upper()} | **Model**: {args.model.upper()} | **Epochs**: {args.epochs} | **Batch Size**: {args.batch_size}  \n")
+    lines.append("# CST435 Parallel Processing - Data Parallelism Scalability Benchmark Results\n")
+    lines.append(f"**Backend**: {args.backend.upper()} | **Strategy**: Data Parallelism (SPMD) | **Model**: {args.model.upper()} | **Epochs**: {args.epochs} | **Global Batch Size**: {args.batch_size}  \n")
     lines.append("| Process Count ($p$) | Execution Time $T_p$ (s) | Epoch Time (s) | Throughput (img/s) | Speedup $S_p$ | Efficiency $E_p$ (%) | Val Acc (%) |")
     lines.append("| :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
 
@@ -195,6 +222,20 @@ def main() -> None:
         eff_val = f"{r['efficiency']:.1f}%"
         acc_val = f"{r['val_acc']:.2f}%" if r["val_acc"] else "N/A"
         lines.append(f"| {p_label} | {t_val} | {ep_val} | {tp_val} | {sp_val} | {eff_val} | {acc_val} |")
+
+    dp_rows = [r for r in results if not r["mode"].startswith("Sequential") and r.get("comm_time") is not None]
+    if dp_rows:
+        lines.append("")
+        lines.append("## Data Parallelism Breakdown (Dataset Sharding & MPI Allreduce Communication)\n")
+        lines.append("| Ranks ($p$) | Samples / Rank ($N/p$) | Local Batch ($B/p$) | Compute Time (s) | MPI Allreduce Comm (s) | Comm Overhead (%) |")
+        lines.append("| :---: | :---: | :---: | :---: | :---: | :---: |")
+        for r in dp_rows:
+            spr_val = f"{r['samples_per_rank']:,}" if r.get("samples_per_rank") is not None else "N/A"
+            lbs_val = str(r["local_batch_size"]) if r.get("local_batch_size") is not None else "N/A"
+            comp_val = f"{r['compute_time']:.2f}" if r.get("compute_time") is not None else "N/A"
+            comm_val = f"{r['comm_time']:.2f}" if r.get("comm_time") is not None else "N/A"
+            ovh_val = f"{r['comm_overhead_pct']:.1f}%" if r.get("comm_overhead_pct") is not None else "N/A"
+            lines.append(f"| {r['p']} | {spr_val} | {lbs_val} | {comp_val} | {comm_val} | {ovh_val} |")
 
     table_md = "\n".join(lines)
     print("\n" + "=" * 80)

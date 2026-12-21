@@ -27,18 +27,40 @@ def _parse_metric(text: str) -> float:
 
 
 def load_benchmark_results(path: Path) -> dict:
-    """Parse the measured benchmark table from docs/benchmark_results.md."""
+    """Parse the measured benchmark table and optional data-parallelism breakdown from docs/benchmark_results.md."""
     baseline = None
     rows = []
+    dp_breakdown = {}
     backend = "DDP"
+    in_dp_section = False
 
     for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip().lower().startswith("## data parallelism breakdown"):
+            in_dp_section = True
+            continue
         m_backend = re.search(r"\*\*Backend\*\*:\s*([A-Za-z0-9_-]+)", line)
         if m_backend:
             backend = m_backend.group(1).upper()
         if not line.strip().startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+        if in_dp_section:
+            if len(cells) < 6:
+                continue
+            try:
+                p_val = int(cells[0])
+                dp_breakdown[p_val] = {
+                    "samples_per_rank": int(_parse_metric(cells[1])),
+                    "local_batch_size": int(_parse_metric(cells[2])),
+                    "compute_time": _parse_metric(cells[3]),
+                    "comm_time": _parse_metric(cells[4]),
+                    "comm_overhead_pct": _parse_metric(cells[5]),
+                }
+            except ValueError:
+                continue
+            continue
+
         if len(cells) < 7:
             continue
 
@@ -69,7 +91,7 @@ def load_benchmark_results(path: Path) -> dict:
         raise ValueError(f"No sequential baseline and worker rows found in {path}")
 
     rows.sort(key=lambda row: row["p"])
-    return {"baseline": baseline, "rows": rows, "backend": backend}
+    return {"baseline": baseline, "rows": rows, "backend": backend, "dp_breakdown": dp_breakdown}
 
 
 def generate_plots(benchmark_file: Path | None = None) -> list[str]:
@@ -196,59 +218,94 @@ def generate_plots(benchmark_file: Path | None = None) -> list[str]:
     ax.set_ylim(0.0, eff_hi)
     ax.legend(frameon=True, facecolor="white", edgecolor="#cccccc", loc="upper right")
 
-    # --- Panel C: Execution Time Comparison ---
+    # --- Panel C: Data-Parallel Compute vs. Communication Breakdown (or Exec/Epoch Time) ---
     ax = axs[1, 0]
-    bar_width = 0.35
     x_indices = np.arange(len(processes))
-    bars1 = ax.bar(x_indices - bar_width/2, exec_times, width=bar_width, color="#34495e", label="Execution Time ($T_p$)")
-    bars2 = ax.bar(x_indices + bar_width/2, epoch_times, width=bar_width, color="#16a085", label="Epoch Train Time")
+    dp_breakdown = data.get("dp_breakdown", {})
+    has_dp_breakdown = all(int(p) in dp_breakdown for p in processes)
 
-    # Annotate bars
-    for bar in bars1:
-        h = bar.get_height()
-        ax.annotate(f"{h:.1f}s", (bar.get_x() + bar.get_width()/2, h), textcoords="offset points", xytext=(0, 4), ha="center", fontsize=9, fontweight="bold")
-    for bar in bars2:
-        h = bar.get_height()
-        ax.annotate(f"{h:.1f}s", (bar.get_x() + bar.get_width()/2, h), textcoords="offset points", xytext=(0, 4), ha="center", fontsize=9, color="#16a085")
+    if has_dp_breakdown:
+        comp_times = np.array([dp_breakdown[int(p)]["compute_time"] for p in processes], dtype=float)
+        comm_times = np.array([dp_breakdown[int(p)]["comm_time"] for p in processes], dtype=float)
+        comm_pcts = np.array([dp_breakdown[int(p)]["comm_overhead_pct"] for p in processes], dtype=float)
 
-    ax.axhline(seq_time, color="#e74c3c", linestyle=":", linewidth=1.5, label=f"Sequential Baseline ({seq_time:.1f}s)")
-    ax.set_title("C. Execution & Epoch Time Across Worker Counts")
+        bar_width = 0.52
+        ax.bar(x_indices, comp_times, width=bar_width, color="#2c3e50", label="Local Compute Time (Fwd + Bwd + Step)")
+        ax.bar(x_indices, comm_times, bottom=comp_times, width=bar_width, color="#e74c3c", label="MPI Allreduce Communication Time")
+
+        for idx, (ct, mt, pct) in enumerate(zip(comp_times, comm_times, comm_pcts)):
+            total_h = ct + mt
+            ax.annotate(
+                f"{total_h:.1f}s\n({pct:.1f}% comm)",
+                (idx, total_h),
+                textcoords="offset points",
+                xytext=(0, 5),
+                ha="center",
+                fontsize=8.5,
+                fontweight="bold",
+                color="#2c3e50",
+            )
+
+        ax.axhline(seq_time, color="#7f8c8d", linestyle=":", linewidth=1.6, label=f"Sequential Baseline ({seq_time:.1f}s)")
+        ax.set_title("C. Data-Parallel Compute vs. MPI Allreduce Communication")
+        ax.set_ylim(0, max(float((comp_times + comm_times).max()), seq_time) * 1.45)
+    else:
+        bar_width = 0.35
+        bars1 = ax.bar(x_indices - bar_width/2, exec_times, width=bar_width, color="#34495e", label="Execution Time ($T_p$)")
+        bars2 = ax.bar(x_indices + bar_width/2, epoch_times, width=bar_width, color="#16a085", label="Epoch Train Time")
+
+        for bar in bars1:
+            h = bar.get_height()
+            ax.annotate(f"{h:.1f}s", (bar.get_x() + bar.get_width()/2, h), textcoords="offset points", xytext=(0, 4), ha="center", fontsize=9, fontweight="bold")
+        for bar in bars2:
+            h = bar.get_height()
+            ax.annotate(f"{h:.1f}s", (bar.get_x() + bar.get_width()/2, h), textcoords="offset points", xytext=(0, 4), ha="center", fontsize=9, color="#16a085")
+
+        ax.axhline(seq_time, color="#e74c3c", linestyle=":", linewidth=1.5, label=f"Sequential Baseline ({seq_time:.1f}s)")
+        ax.set_title("C. Execution & Epoch Time Across Worker Counts")
+        ax.set_ylim(0, time_hi)
+
     ax.set_xlabel("Number of Processors / Worker Processes ($p$)")
-    ax.set_ylabel("Execution Time (seconds)")
+    ax.set_ylabel("Time (seconds)")
     ax.set_xticks(x_indices)
     ax.set_xticklabels([f"p = {p}" for p in processes])
-    ax.set_ylim(0, time_hi)
     ax.legend(frameon=True, facecolor="white", edgecolor="#cccccc", loc="upper center")
 
-    # --- Panel D: Throughput Scaling ---
+    # --- Panel D: Data-Parallel Throughput & Per-Rank Sharding ---
     ax = axs[1, 1]
     ax.plot(processes, throughput, marker="^", markersize=9, color=c_bar, linewidth=2.5, label="Measured Throughput")
     ax.axhline(seq_tp, color="#e74c3c", linestyle=":", linewidth=1.5, label=f"Sequential ({seq_tp:.0f} img/s)")
 
     for p, tp in zip(processes, throughput):
-        offset = (0, -20) if tp < seq_tp else (0, 10)
+        offset = (0, -24) if tp < seq_tp else (0, 10)
+        if int(p) in dp_breakdown:
+            spr = dp_breakdown[int(p)]["samples_per_rank"]
+            label_txt = f"{tp:.0f} img/s\n({spr // 1000}k/rank)"
+        else:
+            label_txt = f"{tp:.0f} img/s"
         ax.annotate(
-            f"{tp:.0f} img/s",
+            label_txt,
             (p, tp),
             textcoords="offset points",
             xytext=offset,
             ha="center",
+            fontsize=9,
             fontweight="bold",
             color=c_bar,
         )
 
-    ax.set_title("D. Training Throughput Scaling (Samples/sec)")
+    ax.set_title("D. Data-Parallel Throughput & Per-Rank Dataset Sharding")
     ax.set_xlabel("Number of Processors / Worker Processes ($p$)")
     ax.set_ylabel("Throughput (images processed / second)")
     ax.set_xticks(processes)
     ax.set_xlim(x_lo, x_hi)
-    ax.set_ylim(tp_lo, tp_hi)
+    ax.set_ylim(tp_lo, tp_hi * 1.06)
     ax.legend(frameon=True, facecolor="white", edgecolor="#cccccc", loc="upper right")
 
     backend_label = (
         "MPI / mpi4py CPU" if data.get("backend") == "MPI" else "PyTorch DDP / Gloo CPU"
     )
-    fig.suptitle(f"CST435 Parallel Processing: Scalability Analysis on MNIST ({backend_label})", y=0.99)
+    fig.suptitle(f"CST435 Data Parallelism: Scalability & Communication Analysis ({backend_label})", y=0.99)
     fig.tight_layout()
 
     out_dash = str(figures_dir / "scalability_visualization.png")
@@ -266,7 +323,12 @@ def generate_plots(benchmark_file: Path | None = None) -> list[str]:
 
     # Fill region between ideal and measured to represent parallel overhead
     interp_measured = np.interp(dense_p, processes, measured_speedup)
-    ax_s.fill_between(dense_p, interp_measured, ideal_speedup, color="#e74c3c", alpha=0.10, label="Parallel Overhead (IPC + All-Reduce + Memory Bus)")
+    overhead_label = (
+        "Data-Parallel Overhead (MPI Allreduce + Sync + Memory Bus)"
+        if data.get("backend") == "MPI"
+        else "Parallel Overhead (IPC + All-Reduce + Memory Bus)"
+    )
+    ax_s.fill_between(dense_p, interp_measured, ideal_speedup, color="#e74c3c", alpha=0.10, label=overhead_label)
 
     for p, sp in zip(processes, measured_speedup):
         ax_s.annotate(
@@ -281,7 +343,7 @@ def generate_plots(benchmark_file: Path | None = None) -> list[str]:
             bbox=dict(boxstyle="round,pad=0.2", fc="#f8f9fa", ec="#b2bec3", lw=0.8),
         )
 
-    ax_s.set_title("CST435 Speedup Analysis: Measured vs. Theoretical Bounds", pad=15)
+    ax_s.set_title(f"CST435 Data Parallelism Speedup ({backend_label})", pad=15)
     ax_s.set_xlabel("Process Count ($p$ Workers)", labelpad=10)
     ax_s.set_ylabel("Speedup ($S_p = T_1 / T_p$)", labelpad=10)
     ax_s.set_xticks(processes)

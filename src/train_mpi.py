@@ -204,9 +204,10 @@ def main() -> None:
         print("=" * 70)
         print(" CST435 Parallel Processing - MPI Data-Parallel Training (mpi4py)")
         print("=" * 70)
+        print("Parallelism Strategy:   Data Parallelism (SPMD / Gradient Allreduce)")
         print("Backend:                MPI (OpenMPI / mpi4py)")
-        print(f"World Size (Processes): {world_size}")
-        print(f"Threads per Process:    {torch.get_num_threads()}")
+        print(f"World Size (Ranks p):   {world_size}")
+        print(f"Threads per Rank:       {torch.get_num_threads()}")
         print(f"Scaling Mode:           {args.scaling.upper()}")
         print(f"Global Batch Size:      {args.batch_size}")
         print(f"Model Architecture:     {args.model.upper()}")
@@ -257,10 +258,14 @@ def main() -> None:
     model = get_model(args.model)
     broadcast_parameters(model, comm, root=0)
     num_params = count_parameters(model)
+    samples_per_rank = len(train_sampler)
+    batches_per_rank = len(train_loader)
+    grad_payload_mb = (num_params * 4) / (1024.0 * 1024.0)
 
     if rank == 0:
-        print(f"Trainable Parameters:   {num_params:,}")
-        print(f"Worker Batch Size:      {local_batch_size} samples/batch/worker")
+        print(f"Trainable Parameters:   {num_params:,} ({grad_payload_mb:.2f} MB/Allreduce)")
+        print(f"Dataset Sharding:       {len(train_dataset):,} total -> {samples_per_rank:,} samples/rank ({batches_per_rank} batches/rank)")
+        print(f"Local Batch Size:       {local_batch_size} samples/batch/rank (Global: {local_batch_size * world_size})")
         print("-" * 70)
 
     # Pre-allocate reusable contiguous buffers for fused MPI.Allreduce
@@ -275,6 +280,9 @@ def main() -> None:
     proc_train_start = time.perf_counter()
 
     epoch_times = []
+    local_comm_time = 0.0
+    local_compute_time = 0.0
+    total_allreduce_calls = 0
     final_val_loss = 0.0
     final_val_acc = 0.0
 
@@ -288,12 +296,21 @@ def main() -> None:
         local_total = 0
 
         for images, labels in train_loader:
+            t_comp_start = time.perf_counter()
             optimizer.zero_grad()
             outputs = model(images)
             loss = criterion(outputs, labels)
             loss.backward()
+            local_compute_time += time.perf_counter() - t_comp_start
+
+            t_comm_start = time.perf_counter()
             allreduce_gradients(model, comm, world_size, grad_send_buf, grad_recv_buf)
+            local_comm_time += time.perf_counter() - t_comm_start
+            total_allreduce_calls += 1
+
+            t_step_start = time.perf_counter()
             optimizer.step()
+            local_compute_time += time.perf_counter() - t_step_start
 
             local_loss += loss.item() * images.size(0)
             preds = outputs.argmax(dim=1)
@@ -329,16 +346,33 @@ def main() -> None:
     comm.Barrier()
     proc_train_total = time.perf_counter() - proc_train_start
 
-    print(f"[Rank {rank}/{world_size}] Process Training Time: {proc_train_total:.4f}s")
+    # Aggregate average compute & MPI communication times across ranks
+    local_timing = np.array([local_compute_time, local_comm_time], dtype=np.float64)
+    sum_timing = np.empty_like(local_timing)
+    comm.Allreduce(local_timing, sum_timing, op=MPI.SUM)
+    avg_compute_time = float(sum_timing[0] / world_size)
+    avg_comm_time = float(sum_timing[1] / world_size)
+    comm_overhead_pct = (avg_comm_time / proc_train_total * 100.0) if proc_train_total > 0 else 0.0
+
+    print(
+        f"[Rank {rank}/{world_size}] Samples: {samples_per_rank:,} | "
+        f"Compute: {local_compute_time:.4f}s | MPI Allreduce: {local_comm_time:.4f}s | "
+        f"Total: {proc_train_total:.4f}s"
+    )
 
     if rank == 0:
         total_samples = len(train_dataset) * args.epochs
         throughput = total_samples / proc_train_total
         print("=" * 70)
-        print(" [PARALLEL MPI BENCHMARK SUMMARY]")
-        print(f" Process Count (p):       {world_size} Workers (MPI Backend)")
+        print(" [MPI DATA-PARALLEL BENCHMARK SUMMARY]")
+        print(f" Process Count (p):       {world_size} Ranks (MPI Backend)")
+        print(f" Samples per Rank:        {samples_per_rank:,} samples/epoch")
+        print(f" Local Batch Size:        {local_batch_size} samples/rank (Global: {local_batch_size * world_size})")
+        print(f" Allreduce Calls:         {total_allreduce_calls} ({grad_payload_mb:.2f} MB/call)")
         print(f" Synchronized Total Time: {proc_train_total:.4f} seconds")
         print(f" Average Epoch Time:      {np.mean(epoch_times):.4f} seconds")
+        print(f" Avg Compute Time:        {avg_compute_time:.4f} seconds")
+        print(f" Avg MPI Comm Time:       {avg_comm_time:.4f} seconds ({comm_overhead_pct:.1f}% overhead)")
         print(f" Training Throughput:     {throughput:.2f} samples/sec")
         print(f" Final Validation Loss:   {final_val_loss:.4f}")
         print(f" Final Validation Acc:    {final_val_acc:.2f}%")
