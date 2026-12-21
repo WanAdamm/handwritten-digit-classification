@@ -121,7 +121,24 @@ docker compose run --rm benchmark \
 
 ---
 
-## 6. Run the Interactive Digit Drawing Web Demo
+## 6. Compare Single-Container vs. Multi-Container MPI Cluster
+
+Runs identical MPI data-parallel training workloads (`p=2` and `p=4`) inside **1 container** (`/dev/shm` shared memory) versus **multiple containers** (`mpi-master` + `mpi-worker-1..3` communicating over Docker bridge TCP/SSH). Exports `docs/container_comparison.md` and `figures/container_comparison.png`.
+
+```bash
+# 1. Start the 3 MPI worker containers in the background
+docker compose --profile cluster up -d mpi-worker-1 mpi-worker-2 mpi-worker-3
+
+# 2. Run the single vs. multi-container comparison from mpi-master
+docker compose --profile cluster run --rm mpi-master
+
+# 3. Stop and clean up worker containers
+docker compose --profile cluster down
+```
+
+---
+
+## 7. Run the Interactive Digit Drawing Web Demo
 
 ```bash
 docker compose up web-demo

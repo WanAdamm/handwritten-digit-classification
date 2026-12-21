@@ -1,17 +1,20 @@
-# CST435 Parallel Processing - Scalability Benchmark Results
+# CST435 Parallel Processing - Data Parallelism Scalability Benchmark Results
 
-**Model**: CNN | **Epochs**: 1 | **Batch Size**: 128 (global, strong scaling)
-
-- **Host**: Intel Core i5-1135G7 (4 physical cores / 8 logical processors), 12 GB RAM, Windows 64-bit
-- **Software**: Python 3.12.5, PyTorch 2.13.0+cpu, Gloo backend over loopback TCP
-- **Timing**: Execution Time is the synchronized training-loop time measured with `time.perf_counter()`.
+**Backend**: MPI | **Strategy**: Data Parallelism (SPMD) | **Model**: CNN | **Epochs**: 1 | **Global Batch Size**: 128  
 
 | Process Count ($p$) | Execution Time $T_p$ (s) | Epoch Time (s) | Throughput (img/s) | Speedup $S_p$ | Efficiency $E_p$ (%) | Val Acc (%) |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Seq (1 thread) | 49.69 | 45.39 | 1207.5 | 1.000x | 100.0% | 98.47% |
-| 1 | 48.49 | 44.33 | 1237.3 | 1.025x | 102.5% | 98.46% |
-| 2 | 36.26 | 31.70 | 1654.6 | 1.370x | 68.5% | 98.53% |
-| 4 | 33.25 | 29.22 | 1804.7 | 1.495x | 37.4% | 98.50% |
-| 8 | 52.78 | 47.69 | 1136.9 | 0.942x | 11.8% | 98.57% |
+| Seq (1 thread) | 35.80 | 33.43 | 1675.9 | 1.000x | 100.0% | 98.46% |
+| 1 | 39.71 | 36.42 | 1510.9 | 0.902x | 90.2% | 98.42% |
+| 2 | 32.77 | 28.71 | 1831.2 | 1.093x | 54.6% | 98.45% |
+| 4 | 31.60 | 26.44 | 1898.5 | 1.133x | 28.3% | 98.50% |
+| 8 | 47.22 | 38.41 | 1270.6 | 0.758x | 9.5% | 98.56% |
 
-**Measured result:** Speedup peaks at **1.495x** with `p=4` workers. At `p=8`, every logical processor is occupied, but the eight workers share only four physical cores; SMT contention plus higher collective participation makes the run slower than the sequential baseline (`0.942x`). This is a measured result, not a projection.
+## Data Parallelism Breakdown (Dataset Sharding & MPI Allreduce Communication)
+
+| Ranks ($p$) | Samples / Rank ($N/p$) | Local Batch ($B/p$) | Compute Time (s) | MPI Allreduce Comm (s) | Comm Overhead (%) |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| 1 | 60,000 | 128 | 35.58 | 0.43 | 1.1% |
+| 2 | 30,000 | 64 | 26.84 | 1.56 | 4.8% |
+| 4 | 15,000 | 32 | 21.40 | 4.68 | 14.8% |
+| 8 | 7,500 | 16 | 24.75 | 12.87 | 27.3% |

@@ -93,6 +93,14 @@ docker run --rm --shm-size=1g `
   mnist-mpi-parallel:latest
 ```
 
+### Compare Single-Container vs. Multi-Container MPI Cluster
+```powershell
+docker compose --profile cluster up -d mpi-worker-1 mpi-worker-2 mpi-worker-3
+docker compose --profile cluster run --rm mpi-master
+docker compose --profile cluster down
+```
+Results are written to `docs/container_comparison.md` and `figures/container_comparison.png`.
+
 ### Run the Interactive Web Demo in Docker
 ```powershell
 docker compose up web-demo

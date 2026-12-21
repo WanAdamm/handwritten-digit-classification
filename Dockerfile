@@ -12,12 +12,22 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# Install OpenMPI runtime, headers, and C compiler for mpi4py
+# Install OpenMPI runtime, headers, C compiler for mpi4py, and OpenSSH for multi-container MPI
 RUN apt-get update && apt-get install -y --no-install-recommends \
     openmpi-bin \
     libopenmpi-dev \
     gcc \
-    && rm -rf /var/lib/apt/lists/*
+    openssh-client \
+    openssh-server \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /run/sshd /root/.ssh \
+    && ssh-keygen -t rsa -b 2048 -N "" -f /root/.ssh/id_rsa \
+    && cp /root/.ssh/id_rsa.pub /root/.ssh/authorized_keys \
+    && chmod 700 /root/.ssh \
+    && chmod 600 /root/.ssh/authorized_keys /root/.ssh/id_rsa \
+    && printf "Host *\n\tStrictHostKeyChecking no\n\tUserKnownHostsFile /dev/null\n\tLogLevel ERROR\n" > /root/.ssh/config \
+    && sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin yes/' /etc/ssh/sshd_config \
+    && sed -i 's/#PubkeyAuthentication yes/PubkeyAuthentication yes/' /etc/ssh/sshd_config
 
 COPY requirements-docker.txt .
 

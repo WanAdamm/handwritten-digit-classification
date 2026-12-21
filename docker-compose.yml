@@ -30,6 +30,82 @@ services:
     command: >
       mpirun --oversubscribe -np 4 python src/train_mpi.py --epochs 1 --batch-size 128
 
+  # --- Multi-Container MPI Cluster (Single-Container vs. Multi-Container Comparison) ---
+  mpi-worker-1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mnist-mpi-parallel:latest
+    profiles: ["cluster"]
+    hostname: mpi-worker-1
+    shm_size: "512mb"
+    environment:
+      - MNIST_DATA_DIR=/data/mnist
+      - KAGGLEHUB_CACHE=/data/kagglehub
+    volumes:
+      - mnist_data:/data
+    networks:
+      - mpi_net
+    command: ["/usr/sbin/sshd", "-D"]
+
+  mpi-worker-2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mnist-mpi-parallel:latest
+    profiles: ["cluster"]
+    hostname: mpi-worker-2
+    shm_size: "512mb"
+    environment:
+      - MNIST_DATA_DIR=/data/mnist
+      - KAGGLEHUB_CACHE=/data/kagglehub
+    volumes:
+      - mnist_data:/data
+    networks:
+      - mpi_net
+    command: ["/usr/sbin/sshd", "-D"]
+
+  mpi-worker-3:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mnist-mpi-parallel:latest
+    profiles: ["cluster"]
+    hostname: mpi-worker-3
+    shm_size: "512mb"
+    environment:
+      - MNIST_DATA_DIR=/data/mnist
+      - KAGGLEHUB_CACHE=/data/kagglehub
+    volumes:
+      - mnist_data:/data
+    networks:
+      - mpi_net
+    command: ["/usr/sbin/sshd", "-D"]
+
+  mpi-master:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mnist-mpi-parallel:latest
+    profiles: ["cluster"]
+    hostname: mpi-master
+    shm_size: "1gb"
+    depends_on:
+      - mpi-worker-1
+      - mpi-worker-2
+      - mpi-worker-3
+    environment:
+      - MNIST_DATA_DIR=/data/mnist
+      - KAGGLEHUB_CACHE=/data/kagglehub
+    volumes:
+      - ./docs:/app/docs
+      - ./figures:/app/figures
+      - mnist_data:/data
+    networks:
+      - mpi_net
+    command: >
+      python src/benchmark_containers.py --epochs 1 --batch-size 128 --hosts mpi-master mpi-worker-1 mpi-worker-2 mpi-worker-3
+
   web-demo:
     build:
       context: .
@@ -41,6 +117,10 @@ services:
     ports:
       - "8000:8000"
     command: ["python", "web_demo/app.py"]
+
+networks:
+  mpi_net:
+    driver: bridge
 
 volumes:
   mnist_data:
