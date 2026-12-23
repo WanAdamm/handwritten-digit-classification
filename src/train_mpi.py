@@ -32,7 +32,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from torch.utils.data import DataLoader, DistributedSampler
+from torch.utils.data import DataLoader, DistributedSampler, Subset
 
 # Ensure src directory is in sys.path when invoked from repository root or external directories
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -169,6 +169,12 @@ def parse_args() -> argparse.Namespace:
         help="Random seed for reproducibility (default: 42)",
     )
     parser.add_argument(
+        "--max-samples",
+        type=int,
+        default=None,
+        help="Optional cap on training samples for small vs. big dataset scaling (e.g., 10000 vs 60000)",
+    )
+    parser.add_argument(
         "--data-dir",
         type=str,
         default=None,
@@ -221,6 +227,14 @@ def main() -> None:
     comm.Barrier()
     if rank != 0:
         train_dataset, test_dataset = get_mnist_datasets(args.data_dir)
+
+    if args.max_samples is not None:
+        if args.max_samples < 1:
+            raise ValueError("--max-samples must be >= 1.")
+        if args.max_samples < len(train_dataset):
+            rng = np.random.default_rng(args.seed)
+            subset_indices = rng.choice(len(train_dataset), size=args.max_samples, replace=False).tolist()
+            train_dataset = Subset(train_dataset, subset_indices)
 
     train_sampler = DistributedSampler(
         train_dataset,
