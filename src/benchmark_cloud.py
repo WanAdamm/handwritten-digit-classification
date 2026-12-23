@@ -42,6 +42,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from benchmark import parse_output
 
 
+def configure_ssh_port(worker_ip: str, ssh_port: int) -> None:
+    """Configure /root/.ssh/config with the worker SSH port (works across OpenMPI 4.x and 5.x/PRRTE)."""
+    ssh_dir = Path.home() / ".ssh"
+    ssh_dir.mkdir(parents=True, exist_ok=True)
+    cfg_path = ssh_dir / "config"
+    existing = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
+    marker = f"# cst435-worker-{worker_ip}"
+    if marker not in existing:
+        block = (
+            f"\n{marker}\n"
+            f"Host {worker_ip}\n"
+            f"    Port {ssh_port}\n"
+            f"    StrictHostKeyChecking no\n"
+            f"    UserKnownHostsFile /dev/null\n"
+            f"    LogLevel ERROR\n"
+        )
+        cfg_path.write_text(existing + block, encoding="utf-8")
+        try:
+            os.chmod(cfg_path, 0o600)
+        except OSError:
+            pass
+
+
 def wait_for_worker_ssh(worker_ip: str, ssh_port: int, timeout: float = 25.0) -> None:
     """Verify the remote worker container SSH daemon is reachable."""
     print(f"Checking worker SSH at {worker_ip}:{ssh_port} ...")
@@ -58,6 +81,34 @@ def wait_for_worker_ssh(worker_ip: str, ssh_port: int, timeout: float = 25.0) ->
         f"Ensure worker container is running with '/usr/sbin/sshd -D -p {ssh_port}' "
         f"and GCP VPC internal firewall allows traffic."
     )
+
+
+def verify_two_node_mpi(worker_ip: str) -> None:
+    """Verify mpirun actually executes across both local master and remote worker VM."""
+    local_host = socket.gethostname()
+    is_root = getattr(os, "geteuid", lambda: -1)() == 0
+    cmd = ["mpirun"]
+    if is_root:
+        cmd.append("--allow-run-as-root")
+    cmd.extend([
+        "--oversubscribe",
+        "--map-by", "ppr:1:node",
+        "--mca", "btl_tcp_if_exclude", "lo,docker0",
+        "--host", f"{local_host}:1,{worker_ip}:1",
+        "-np", "2",
+        "hostname",
+    ])
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    if res.returncode != 0:
+        raise RuntimeError(f"2-node MPI preflight failed:\n{res.stdout}")
+    hosts_seen = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+    unique_hosts = set(hosts_seen)
+    print(f"2-node MPI preflight hosts: {hosts_seen}")
+    if len(unique_hosts) < 2:
+        raise RuntimeError(
+            f"MPI preflight did NOT span 2 distinct machines! Saw only: {hosts_seen}. "
+            f"Check SSH connectivity to {worker_ip} and --map-by ppr:1:node."
+        )
 
 
 def run_once(
@@ -77,10 +128,10 @@ def run_once(
     cmd.append("--oversubscribe")
 
     if num_machines == 2:
-        host_spec = f"{args.master_ip}:{args.workers_per_node},{args.worker_ip}:{args.workers_per_node}"
-        rsh_args = f"-p {args.ssh_port} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+        local_host = socket.gethostname()
+        host_spec = f"{local_host}:{args.workers_per_node},{args.worker_ip}:{args.workers_per_node}"
         cmd.extend([
-            "--mca", "plm_rsh_args", rsh_args,
+            "--map-by", f"ppr:{args.workers_per_node}:node",
             "--mca", "btl_tcp_if_exclude", "lo,docker0",
             "-x", "PATH",
             "-x", "MNIST_DATA_DIR",
@@ -274,7 +325,9 @@ def main() -> None:
         print("Error: 'mpirun' not found in PATH.")
         sys.exit(1)
 
+    configure_ssh_port(args.worker_ip, args.ssh_port)
     wait_for_worker_ssh(args.worker_ip, args.ssh_port)
+    verify_two_node_mpi(args.worker_ip)
 
     python_exe = sys.executable
     train_script = src_dir / "train_mpi.py"

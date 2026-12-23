@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import os
 import random
+import socket
 import sys
 import time
 from pathlib import Path
@@ -368,8 +369,9 @@ def main() -> None:
     avg_comm_time = float(sum_timing[1] / world_size)
     comm_overhead_pct = (avg_comm_time / proc_train_total * 100.0) if proc_train_total > 0 else 0.0
 
+    hostname = socket.gethostname()
     print(
-        f"[Rank {rank}/{world_size}] Samples: {samples_per_rank:,} | "
+        f"[Rank {rank}/{world_size} @ {hostname}] Samples: {samples_per_rank:,} | "
         f"Compute: {local_compute_time:.4f}s | MPI Allreduce: {local_comm_time:.4f}s | "
         f"Total: {proc_train_total:.4f}s"
     )
