@@ -93,3 +93,8 @@ temp/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Local working files
+docs/
+slides/
+demo.ps1

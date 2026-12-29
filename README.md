@@ -1,29 +1,27 @@
 # MNIST Distributed Parallel Processing & Neural Network Lab
 
-This repository contains **Assignment 1 for CST435 Parallel Processing**, providing a complete multi-core CPU Data-Parallel benchmarking suite using **MPI (`mpi4py` / OpenMPI)** and **PyTorch `DistributedDataParallel` (DDP)** with the **`gloo` backend**, packaged with **Docker** alongside an interactive digit drawing web laboratory.
+This repository provides a complete multi-core CPU Data-Parallel benchmarking suite using **MPI (`mpi4py` / OpenMPI)** and **PyTorch `DistributedDataParallel` (DDP)** with the **`gloo` backend**, packaged with **Docker** alongside an interactive digit drawing web laboratory.
 
 ---
 
 ## Project Organization
 
 ```text
-mnist-parallel-processing/
-├── docs/                           # Assignment reports, theoretical models & scripts
-│   ├── REPORT_OUTLINE.md           # 10-Page academic report structure
-│   ├── SCALABILITY_ANALYSIS.md     # In-depth mathematical analysis & overhead breakdown
-│   ├── VIDEO_SCRIPT.md             # 3-Minute presentation storyboard & script
-│   └── benchmark_results.md        # Raw empirical benchmark table
-├── figures/                        # High-resolution (300 DPI) publication figures
-│   ├── scalability_visualization.png # 4-Panel dashboard (Speedup, Efficiency, Time, Throughput)
-│   └── speedup_curve.png           # Speedup vs. Amdahl's Law vs. Linear ideal
-├── src/                            # High-Performance Computing (HPC) Python source code
+handwritten-digit-classification/
+├── figures/                        # High-resolution (300 DPI) scalability charts
+│   ├── scalability_visualization.png # 4-Panel dashboard (Speedup, Efficiency, Compute/Comm, Throughput)
+│   ├── speedup_curve.png           # Speedup vs. Amdahl's Law vs. Linear ideal
+│   └── container_comparison.png    # Single-Container vs. Multi-Container MPI comparison
+├── src/                            # Parallel & distributed Python source code
 │   ├── __init__.py
-│   ├── dataset.py                  # Optimized in-memory MNIST IDX reader & loader
+│   ├── dataset.py                  # In-memory MNIST IDX reader & loader
 │   ├── model.py                    # 2-Layer CNN (default) and 3-Layer MLP architectures
 │   ├── train_sequential.py         # Thread-confined baseline (num_threads=1)
 │   ├── train_parallel.py           # Multi-process DDP (Gloo CPU) distributed training
 │   ├── train_mpi.py                # MPI (mpi4py / OpenMPI) data-parallel distributed training
 │   ├── benchmark.py                # Automated scalability suite across p in {1, 2, 4, 8} (--backend mpi|ddp)
+│   ├── benchmark_containers.py     # Single-container vs. multi-container MPI comparison
+│   ├── benchmark_cloud.py          # 2x2 Cloud VM scalability benchmark (1 VM vs. 2 VMs x 10k vs. 60k)
 │   └── plot_scalability.py         # Matplotlib publication chart generator
 ├── web_demo/                       # Interactive digit drawing web application
 │   ├── __init__.py
@@ -32,8 +30,8 @@ mnist-parallel-processing/
 │   ├── test_app.py                 # Unit tests for inference handler
 │   ├── model_weights.pth           # Trained network parameters
 │   └── standard_model_weights.pth  # Baseline parameters
-├── Dockerfile                      # Python 3.12 + OpenMPI + mpi4py + CPU PyTorch container
-├── docker-compose.yml              # Services for MPI benchmark, MPI training, and web demo
+├── Dockerfile                      # Python 3.12 + OpenMPI + mpi4py + OpenSSH + CPU PyTorch container
+├── docker-compose.yml              # Services for MPI benchmark, cluster comparison, and web demo
 ├── .dockerignore                   # Container build context exclusions
 ├── requirements-docker.txt         # Container Python dependencies (incl. mpi4py)
 ├── run_benchmark.ps1               # One-command Windows benchmark runner
@@ -66,7 +64,7 @@ python -m pip install -r requirements-benchmark.txt
 
 ## Docker & MPI Containerized Execution
 
-The container packages **Python 3.12**, **OpenMPI**, **`mpi4py`**, and **CPU-only PyTorch** so MPI data-parallel training and the web demo run identically on Windows, macOS (Intel & Apple Silicon), and Linux. See [`docs/DOCKER_MPI_GUIDE.md`](docs/DOCKER_MPI_GUIDE.md) for the complete cross-device guide.
+The container packages **Python 3.12**, **OpenMPI**, **`mpi4py`**, and **CPU-only PyTorch** so MPI data-parallel training and the web demo run identically on Windows, macOS (Intel & Apple Silicon), and Linux.
 
 ### Build the Image
 ```powershell
@@ -119,7 +117,7 @@ Both wrappers require **Python 3.12**, create or validate `.venv`, install the p
 .\run_benchmark.ps1
 ```
 
-If PowerShell blocks local scripts:
+If PowerShell execution policy blocks the runner:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\run_benchmark.ps1
 ```
@@ -139,7 +137,7 @@ Results are written to `docs/benchmark_results.md`; figures are written to `figu
 
 ---
 
-## CST435 Parallel Processing (Assignment 1)
+## Parallel Processing Benchmarks
 
 ### 1. Run Sequential Baseline (`train_sequential.py`)
 Forces single-thread CPU execution (`torch.set_num_threads(1)`), measuring exact wall-clock training time:
@@ -187,16 +185,13 @@ Measured on an Intel Core i5-1135G7 (4 physical cores / 8 logical processors), 1
 | **4 (DDP)** | Gloo Backend (`world_size=4`) | **33.25** | 29.22 | 1,804.7 | **1.495x** | **37.4%** | 98.50% |
 | **8 (DDP)** | Gloo Backend (`world_size=8`) | **52.78** | 47.69 | 1,136.9 | **0.942x** | **11.8%** | 98.57% |
 
-*Speedup peaks at **$1.495\times$** at $p=4$ while preserving model accuracy (~$98.5\%$). At $p=8$, eight workers oversubscribe four physical cores and the run regresses to **$0.942\times$**. Refer to [`docs/SCALABILITY_ANALYSIS.md`](docs/SCALABILITY_ANALYSIS.md) for the Amdahl and Karp-Flatt analysis.*
+*Speedup peaks at **$1.495\times$** at $p=4$ while preserving model accuracy (~$98.5\%$). At $p=8$, eight workers oversubscribe four physical cores and the run regresses to **$0.942\times$**.*
 
 ---
 
-## Assignment Deliverables
+## Visual Figures
 
-- 📄 **10-Page Report Structure**: [`docs/REPORT_OUTLINE.md`](docs/REPORT_OUTLINE.md)
-- 📊 **Scalability & Overhead Analysis**: [`docs/SCALABILITY_ANALYSIS.md`](docs/SCALABILITY_ANALYSIS.md)
-- 🎬 **3-Minute Video Storyboard & Script**: [`docs/VIDEO_SCRIPT.md`](docs/VIDEO_SCRIPT.md)
-- 📈 **Visual Dashboard & Charts**: [`figures/scalability_visualization.png`](figures/scalability_visualization.png), [`figures/speedup_curve.png`](figures/speedup_curve.png)
+- 📈 **Visual Dashboard & Charts**: [`figures/scalability_visualization.png`](figures/scalability_visualization.png), [`figures/speedup_curve.png`](figures/speedup_curve.png), [`figures/container_comparison.png`](figures/container_comparison.png)
 
 ---
 

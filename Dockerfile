@@ -39,13 +39,12 @@ RUN if [ "$(uname -m)" = "x86_64" ]; then \
     fi \
     && pip install --no-cache-dir -r requirements-docker.txt
 
-# Copy project source, web demo, and output directories
+# Copy project source, web demo, and figures
 COPY src/ ./src/
 COPY web_demo/ ./web_demo/
-COPY docs/ ./docs/
 COPY figures/ ./figures/
 
-RUN mkdir -p /data/mnist /data/kagglehub /tmp/matplotlib
+RUN mkdir -p /app/docs /app/figures /data/mnist /data/kagglehub /tmp/matplotlib
 
 EXPOSE 8000
 
